@@ -150,7 +150,7 @@ if docker ps --format '{{.Names}}' | grep -Fxq upf; then
     OPEN5GS_NETWORK="docker_open5gs_default"
     OPEN5GS_ID=$(docker network inspect --format '{{.Id}}' "$OPEN5GS_NETWORK")
     OPEN5GS_BRIDGE="br-${OPEN5GS_ID:0:12}"
-    UPF_IP=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' upf)
+    UPF_IP=$(docker inspect --format '{{with index .NetworkSettings.Networks "docker_open5gs_default"}}{{.IPAddress}}{{end}}' upf)
 
     if [[ -z "$UPF_IP" ]]; then
         echo "ERROR: Could not determine the UPF IP." >&2

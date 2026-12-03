@@ -1,0 +1,19 @@
+Connecting to host 10.0.3.1, port 5201
+[  5] local 10.0.1.2 port 55716 connected to 10.0.3.1 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  11.9 MBytes  99.5 Mbits/sec  437   2.83 KBytes       
+[  5]   1.00-2.00   sec  1.88 MBytes  15.7 Mbits/sec   78   1.41 KBytes       
+[  5]   2.00-3.00   sec  1.25 MBytes  10.5 Mbits/sec   64   2.83 KBytes       
+[  5]   3.00-4.00   sec  6.88 MBytes  57.6 Mbits/sec  277   2.83 KBytes       
+[  5]   4.00-5.00   sec  7.00 MBytes  58.7 Mbits/sec  239   2.83 KBytes       
+[  5]   5.00-6.00   sec  3.12 MBytes  26.3 Mbits/sec  123   2.83 KBytes       
+[  5]   6.00-7.00   sec  1.50 MBytes  12.6 Mbits/sec   68   1.41 KBytes       
+[  5]   7.00-8.00   sec  5.12 MBytes  43.0 Mbits/sec  189   7.07 KBytes       
+[  5]   8.00-9.00   sec   896 KBytes  7.33 Mbits/sec   49   1.41 KBytes       
+[  5]   9.00-10.00  sec  3.25 MBytes  27.2 Mbits/sec  107   2.83 KBytes       
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec  42.8 MBytes  35.8 Mbits/sec  1631            sender
+[  5]   0.00-10.00  sec  42.1 MBytes  35.3 Mbits/sec                  receiver
+
+iperf Done.

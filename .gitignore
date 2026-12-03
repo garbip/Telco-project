@@ -23,6 +23,7 @@ workspace/
 # --- Large generated captures (keep the small ones you cite in your report) ---
 *.pcapng
 big-*.pcap
+scenario-a-traffic.pcap
 
 # --- Editor / OS noise ---
 .vscode/

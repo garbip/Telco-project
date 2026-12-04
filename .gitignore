@@ -24,6 +24,7 @@ workspace/
 *.pcapng
 big-*.pcap
 scenario-a-traffic.pcap
+/results/scenario-b-*.pcap
 
 # --- Editor / OS noise ---
 .vscode/

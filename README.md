@@ -53,15 +53,120 @@ returned status 200 under packet loss.
 
 ### Packet capture
 
-The capture `scenario-a-traffic.pcap` was taken on the host-to-Core link. It
-contains ICMP, HTTP, TCP iperf3, and UDP iperf3 traffic. It shows ICMP
-requests and replies, a TCP handshake, an HTTP `GET` and `200 OK`, and UDP
-datagrams on port 5201.
+The capture [scenario-a-traffic.pcap](scenario-a-traffic.pcap) was taken on the
+host-to-Core link. The protocol hierarchy contained 25,225 IPv4 frames:
+ICMP, TCP/HTTP, TCP iperf3, and UDP iperf3. The smaller
+[ue_http.pcap](ue_http.pcap) was used to verify the application exchange.
+
+**ICMP**
+
+The ping captures show Echo Requests from `10.0.1.2` to `10.0.3.10` and Echo
+Replies in the reverse direction. Frames were 98 bytes including Ethernet
+headers. Representative sequence numbers 1, 2, and 3 arrived with RTTs of
+0.132 ms, 0.121 ms, and 0.186 ms. This confirms that the UE namespace can
+address Nginx and that Nginx generates an ICMP response. The 98-byte frame
+size does not represent the 84-byte ping payload state reported by ping: it
+includes the capture interface and link/header overhead.
+
+**TCP and HTTP**
+
+The HTTP capture shows the following exchange:
+
+| Frame | Time | Direction | TCP fields | Application evidence |
+|---|---:|---|---|---|
+| 1 | 0.000000 s | `10.0.1.2:37652` -> `10.0.3.10:80` | SYN, seq 1850705677 | TCP connection initiated |
+| 2 | 0.000146 s | `10.0.3.10:80` -> `10.0.1.2:37652` | SYN-ACK, seq 1832879065, ack 1850705678 | Nginx accepted the connection |
+| 4 | 0.000437 s | `10.0.1.2:37652` -> `10.0.3.10:80` | ACK/PSH, seq 1850705678 | HTTP `GET` |
+| 8 | 0.000655 s | `10.0.3.10:80` -> `10.0.1.2:37652` | ACK/PSH | HTTP `200 OK` |
+
+This packet sequence identifies the complete TCP handshake, HTTP request,
+application response, and reverse acknowledgement. The protocol hierarchy was
+Ethernet/Linux-cooked capture -> IPv4 -> TCP -> HTTP.
+
+**TCP iperf3**
+
+The main capture shows a TCP connection from `10.0.1.2:34056` to
+`10.0.3.1:5201`, including SYN, SYN-ACK, ACK, iperf3 data, and reverse
+acknowledgements. The destination `10.0.3.1` is the Docker bridge iperf3
+server, not the Nginx container. This distinguishes application performance
+testing from HTTP service testing.
+
+**UDP iperf3**
+
+The main capture contains UDP traffic on port `5201` with the iperf3
+dissector. UE-to-server datagrams carry the controlled 50 Mbit/s test, while
+receiver-side reporting identifies datagrams as delivered or lost. UDP lacks
+TCP acknowledgements and retransmission; loss therefore appears as missing
+datagrams rather than recovery of the original packet.
+
+### Reproduction procedure
+
+Deploy Scenario A from this repository:
+
+```bash
+sudo bash scenario-a/setup.sh
+```
+
+Verify the topology and application:
+
+```bash
+ip netns list
+ip -n ue route
+ip -n ue ping -c 3 -W 2 10.0.3.10
+ip -n ue curl -I --connect-timeout 5 http://10.0.3.10/
+```
+
+Start the iperf3 server on the Docker bridge and test from the UE:
+
+```bash
+docker run --rm -d --name iperf3-server --network telco-data \
+  networkstatic/iperf3 -s
+ip netns exec ue iperf3 -c 10.0.3.1 -t 10
+ip netns exec ue iperf3 -c 10.0.3.1 -u -b 50M -t 10
+```
+
+Capture traffic and analyze it:
+
+```bash
+sudo tcpdump -ni host-core -w scenario-a-traffic.pcap
+tshark -n -r scenario-a-traffic.pcap -Y icmp
+tshark -n -r scenario-a-traffic.pcap -Y 'tcp.port == 5201'
+tshark -n -r scenario-a-traffic.pcap -Y 'udp.port == 5201'
+```
+
+The main condition tests used `tc netem` on `access-core`. After each test,
+the impairment was removed and the link was checked:
+
+```bash
+sudo ip netns exec access tc qdisc replace dev access-core root netem delay 100ms
+sudo ip netns exec access tc qdisc replace dev access-core root netem loss 5%
+sudo ip netns exec access tc qdisc del dev access-core root
+sudo ip netns exec access tc -s qdisc show dev access-core
+```
 
 ### Evidence
 
-Test outputs are in [`results/`](results/). They include the baseline, delay,
-packet-loss, and HTTP-under-loss tests.
+Test outputs are in [`results/`](results/). They include baseline, delay,
+packet-loss, HTTP-under-loss, and endpoint-to-endpoint connectivity tests.
+
+### Diagnosed failure: cross-Docker traffic blocked
+
+During setup, traffic from the UPF/Open5GS bridge to the `telco-data` bridge
+was blocked even though the host and namespace path was operational.
+
+- **Symptom:** HTTP and ping from the UPF/UE side failed to reach Nginx,
+  while host-side access succeeded.
+- **Packet/firewall evidence:** the Docker `FORWARD`/`DOCKER-USER` rules
+  showed dropped packets for UPF-to-Nginx traffic. A matching nftables raw
+  PREROUTING rule also dropped destinations other than the `telco-data`
+  bridge interface.
+- **Root cause:** Docker forwarding policy and the raw nftables blocker
+  prevented the cross-bridge path. The UPF and Nginx were on different Docker
+  networks.
+- **Recovery:** `scenario-a/setup.sh` added narrowly scoped UPF-to-Nginx
+  TCP/80 and ICMP accepts and removed the exact nftables blocking rule.
+- **Verification:** the firewall counters increased only for the allowed test
+  traffic, and HTTP 200 plus successful ping/throughput tests were restored.
 
 ## Scenario B - 5G SA
 
@@ -94,6 +199,86 @@ network namespace. UDP tests sent at 50 Mbit/s.
 
 N2 and N4 carry control messages. UE application traffic uses N3 and N6.
 The AMF also uses TCP port 7777 to talk to the SCP and other core functions.
+
+### Scenario B procedure
+
+The deployment was started from the Open5GS Docker repository directory:
+
+```bash
+cd scenario-b/docker_open5gs
+docker compose -f sa-deploy.yaml up -d
+docker compose -f nr-gnb.yaml up -d
+docker compose -f nr-ue.yaml up -d
+```
+
+After registration, the UE route was checked and, if necessary, restored:
+
+```bash
+docker exec nr_ue ip -br addr
+docker exec nr_ue ip route add 10.20.6.0/24 dev uesimtun0
+docker exec nr_ue ping -I uesimtun0 -c 20 10.20.6.20
+docker exec nr_ue curl --interface uesimtun0 -I http://10.20.6.20/
+```
+
+The measurement containers shared the UE network namespace and used the
+Nginx/iperf3 endpoints listed above. Representative commands were:
+
+```bash
+docker exec nr_ue iperf3 -c 10.20.6.21 -t 10
+docker exec nr_ue iperf3 -c 10.20.6.21 -u -b 50M -t 10
+docker exec nr_ue curl --interface uesimtun0 \
+  -o /dev/null -sS -w '%{http_code} %{time_total}\n' \
+  http://10.20.6.20/
+```
+
+The delay and loss impairments were applied with `tc netem` on the selected
+Docker interface. 50 ms was applied on gNB `eth0` toward UPF/N3 or UPF `eth0`
+at N6. One percent loss was applied at the same locations. The 20 Mbit/s test
+used `tbf` on UPF `eth0`:
+
+```bash
+tc qdisc replace dev eth0 root netem delay 50ms
+tc qdisc replace dev eth0 root netem loss 1%
+tc qdisc replace dev eth0 root tbf rate 20mbit burst 32kb latency 400ms
+tc qdisc del dev eth0 root
+```
+
+Packet evidence was collected at N2, N3, N4, N6, and SBI:
+
+```bash
+sudo tcpdump -ni eth0 -s 96 -w scenario-b-n3.pcap 'udp port 2152'
+sudo tcpdump -ni eth0 -s 96 -w scenario-b-n4.pcap 'udp port 8805'
+sudo tcpdump -ni eth0 -s 96 -w scenario-b-n6.pcap
+```
+
+### 5G protocol and procedure analysis
+
+The UE evidence shows cell selection, RRC establishment, registration,
+authentication, security setup, registration accept/complete, and PDU-session
+creation. The participating relationships are:
+
+| Procedure | Origin | Destination | Protocol/interface | Evidence |
+|---|---|---|---|---|
+| Radio and UE registration | UE/gNB | AMF | RRC and NGAP/SCTP, N2 | UE and AMF logs |
+| Authentication | AMF | AUSF/UDM/UDR | 5G SBI/HTTP | AUSF log and NRF/UDM/UDR activity |
+| PDU-session establishment | UE/gNB | SMF | NGAP/N2 and SMF procedure | UE, AMF, and SMF logs |
+| UPF session creation | SMF | UPF | PFCP/UDP, N4 | PFCP packets and SMF/UPF logs |
+| UE application data | UE/gNB | UPF | GTP-U/UDP, N3 | N3 capture |
+| Application service | UPF | Nginx/iperf3 | IPv4/TCP or UDP, N6 | N6 capture and HTTP/iperf3 results |
+
+NGAP/SCTP on N2 is control-plane signaling and does not carry ordinary UE
+application payload. GTP-U on N3 carries the complete inner UE IP packet inside
+an outer UDP/IP wrapper. The outer packet uses gNB/UPF endpoints, while the
+inner packet carries UE and Nginx/iperf3 application endpoints. PFCP on N4
+creates and manages UPF session/forwarding state; it does not carry the HTTP
+or iperf3 application payload.
+
+The PDU-session procedure becomes executable user-plane forwarding through
+the sequence UE PDU-session request -> SMF session processing -> PFCP session
+establishment -> UPF session/IP forwarding state -> UE `uesimtun0` address ->
+GTP-U at N3 -> N6 forwarding. This sequence is supported jointly by UE, AMF,
+SMF, UPF, and capture evidence. Container state alone was not used as packet
+proof.
 
 ### Measurements
 
@@ -168,3 +353,5 @@ It shows UE registration, SMF/UPF sessions, authentication and registration,
 PDU-session creation, N4/UPF state, and exporter status. The CSV and plot show
 the performance results. These results are not sent to Grafana. Prometheus
 does not currently collect host CPU, iperf3, ping, or HTTP measurements.
+The performance chart should therefore be interpreted as a separate
+measurement source from the Grafana control-plane/session dashboard.
